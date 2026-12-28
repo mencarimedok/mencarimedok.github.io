@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="{{ site.lang | default: 'id' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  {% seo %}
+  <meta name="theme-color" content="#F5D44D">
+  <link rel="stylesheet" href="{{ '/assets/css/style.css' | relative_url }}">
+  <link rel="stylesheet" href="{{ '/assets/css/flipbook.css' | relative_url }}?v={{ site.time | date: '%s' }}">
+  <script defer src="{{ '/assets/js/flipbook.js' | relative_url }}?v={{ site.time | date: '%s' }}"></script>
+</head>
+<body class="flipbook-body">
+  <main class="flipbook" data-flipbook data-manifest="{{ page.manifest | relative_url }}" data-ga-id="{{ site.ga_measurement_id | default: '' | escape }}">
+    <header class="reader-header">
+      <a class="reader-brand" href="{{ '/' | relative_url }}">Mencari Medok</a>
+      <a class="reader-library" href="{{ '/publikasi/' | relative_url }}">Publikasi</a>
+      <div class="reader-title">
+        <h1>{{ page.title }}</h1>
+        <p>{{ page.credits }}</p>
+      </div>
+      <button class="reader-control reader-fullscreen" type="button" data-action="fullscreen" aria-label="Layar penuh" title="Layar penuh"><span aria-hidden="true">⛶</span><span class="desktop-label"> Layar penuh</span></button>
+    </header>
+    <section class="reader-viewport" aria-label="Halaman zine" tabindex="0">
+      <div class="book-frame" data-book aria-label="Zine">
+        <p class="reader-loading" data-loading role="status">Memuat publikasi…</p>
+        <noscript><p>Aktifkan JavaScript untuk membalik halaman. <a href="{{ page.first_page | relative_url }}">Buka sampul</a>.</p></noscript>
+      </div>
+    </section>
+    <footer class="reader-toolbar" aria-label="Navigasi publikasi">
+      <div class="reader-toolbar-group reader-jump">
+        <button class="reader-control" data-action="contents" type="button" title="Daftar isi">Daftar isi</button>
+        <button class="reader-control" data-action="transcript" type="button" title="Teks halaman" aria-label="Teks halaman"><span aria-hidden="true">Aa</span></button>
+      </div>
+      <div class="reader-toolbar-group reader-pagination">
+        <button class="reader-control reader-arrow" data-action="previous" type="button" aria-label="Halaman sebelumnya" title="Sebelumnya">←</button>
+        <form class="reader-page-form" data-page-form>
+          <label class="sr-only" for="reader-page">Lompat ke halaman PDF</label>
+          <input id="reader-page" data-page-input type="number" inputmode="numeric" min="1" max="1" value="1" aria-label="Nomor halaman">
+          <span class="reader-total" data-page-total>/ –</span>
+        </form>
+        <button class="reader-control reader-arrow" data-action="next" type="button" aria-label="Halaman berikutnya" title="Berikutnya">→</button>
+      </div>
+      <div class="reader-toolbar-group reader-tools">
+        <button class="reader-control" data-action="zoom-out" type="button" aria-label="Perkecil" title="Perkecil">−</button>
+        <button class="reader-control reader-zoom" data-action="zoom-reset" type="button" aria-label="Sesuaikan ukuran halaman" title="Sesuaikan ukuran"><span data-zoom-label>100%</span></button>
+        <button class="reader-control" data-action="zoom-in" type="button" aria-label="Perbesar" title="Perbesar">+</button>
+        <button class="reader-control" data-action="share" type="button" aria-label="Salin tautan halaman" title="Salin tautan halaman"><span aria-hidden="true">↗</span><span class="desktop-label"> Tautan</span></button>
+      </div>
+      <p class="sr-only" role="status" data-status></p>
+      <p class="reader-toast" data-toast hidden role="status"></p>
+    </footer>
+    <dialog class="reader-dialog" data-contents-dialog aria-labelledby="contents-title">
+      <div class="reader-dialog-head"><h2 id="contents-title">Daftar isi</h2><button type="button" class="reader-control" data-close aria-label="Tutup">×</button></div>
+      <p class="reader-dialog-note">Nomor mengacu pada halaman PDF, termasuk sampul.</p>
+      <nav data-chapters aria-label="Bab publikasi"></nav>
+      <h3>Semua halaman</h3>
+      <div class="reader-page-grid" data-page-grid></div>
+    </dialog>
+    <dialog class="reader-dialog" data-transcript-dialog aria-labelledby="transcript-title">
+      <div class="reader-dialog-head"><h2 id="transcript-title">Teks halaman</h2><button type="button" class="reader-control" data-close aria-label="Tutup">×</button></div>
+      <div data-transcript></div>
+    </dialog>
+  </main>
+</body>
+</html>
