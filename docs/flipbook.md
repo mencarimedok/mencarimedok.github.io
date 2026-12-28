@@ -18,10 +18,32 @@ Link: `/publikasi/<slug>/?page=18` atau `/publikasi/<slug>/?section=golden-indul
 
 ## Analytics
 
-Bila pemilik situs ingin GA4, buat properti Web di GA4 dan isi ID Measurement milik sendiri dalam `_config.yml` dengan `ga_measurement_id: "G-..." `. Sebelum diisi, tidak ada permintaan eksternal ke GA4. Lakukan pengujian pada DebugView atau Realtime.
+Properti **Mencari Medok Website** (Web, zona Jakarta, IDR) memakai Measurement ID di `_config.yml`. Tag Google dimuat hanya dalam layout flipbook; sebelum ID diisi, tidak ada pengiriman ke GA4. Enhanced Measurement pada web stream dinonaktifkan supaya pergantian URL oleh reader tidak menghasilkan page view otomatis ganda. Reader mengirim satu `page_view` standar saat publikasi dibuka, dan event khusus berikut:
 
-Event: `zine_open`, `zine_page_view`, `zine_section_view`, `zine_share`.
-Parameter: `publication_id`, `entry_page`, `entry_source`, `page_number`, `section_id`, `view_mode`, `navigation`. Daftarkan parameter yang diperlukan sebagai custom dimensions. Dua halaman pada spread desktop dihitung sebagai halaman terlihat; pramuat tidak dihitung. Preview dan swipe tidak menjamin pembacaan utuh. Perhatikan persetujuan privasi yang diperlukan sebelum menyalakan analytics.
+| Event | Makna |
+|---|---|
+| `zine_open` | Satu pembukaan reader, dengan halaman dan link masuk yang diminta. |
+| `zine_page_view` | Satu event per halaman PDF yang baru ditampilkan; spread desktop bisa menampilkan dua halaman. |
+| `zine_section_view` | Satu event saat suatu bab baru terlihat. |
+| `zine_share` | Pengguna berhasil menyalin link halaman. |
+
+Parameter bawaan: `page_location` (URL tepat halaman yang dilaporkan). Custom dimensions scope Event: `publication_id`, `entry_page`, `entry_section_id`, `entry_source`, `entry_type`, `entry_link_id`, `page_number`, `section_id`, `view_mode`, `navigation`. Semua sudah didaftarkan dalam Admin → Data display → Custom definitions. Data custom dimensions memerlukan waktu pemrosesan dan tidak berlaku surut.
+
+### Link spesifik
+
+- Halaman 7: `/publikasi/pasar-atom/?page=7`
+- Bab Bubur Ikan Singkawang: `/publikasi/pasar-atom/?section=bubur-ikan`
+- QR bubur ikan: `/publikasi/pasar-atom/?section=bubur-ikan&utm_source=qr&utm_medium=print&utm_campaign=pasar_atom&utm_content=qr_bubur_ikan`
+- Link IG: `/publikasi/pasar-atom/?page=7&utm_source=instagram&utm_medium=organic_social&utm_campaign=pasar_atom&utm_content=ig_tahu_ronde`
+
+UTM content menjadi kode `entry_link_id`. Gunakan slug kategori seperti `qr_golden_indulgence`, bukan nama, nomor HP, email atau pengenal orang. Asal masuk tetap tersimpan selama pembaca membalik halaman. URL disalin dari tombol Tautan tanpa UTM agar tidak mewarisi atribusi link pengirim.
+
+### Pelaporan
+
+1. Admin → Data display → DebugView: uji URL dengan tambahan `&ga_debug=1` (atau `?ga_debug=1` jika belum punya parameter); hanya untuk QA.
+2. Explore → Free form: impor dimensi Zine publication, Zine entry link, Zine entry page, Zine entry section, Zine page number, Zine section. Tambahkan metrics Event count dan Total users.
+3. Untuk pintu masuk QR/link, filter Event name = `zine_open`; rows Zine entry link dan Zine entry page. Untuk paparan halaman, filter Event name = `zine_page_view`; rows Zine page number. Untuk bab, filter Event name = `zine_section_view`; rows Zine section. Jangan menjumlahkan seluruh event untuk menghitung pembaca.
+4. Paparan halaman tidak berarti pembacaan tuntas, sedangkan akses lewat QR tidak sama dengan jumlah scan kamera. Perhitungkan ad blocker, persetujuan, sesi uji dan pembukaan berulang. Siapkan pemberitahuan privasi dan mekanisme consent yang sesuai sebelum rilis publik.
 
 ## Pemeriksaan lokal
 
