@@ -18,3 +18,6 @@ plugins:
 
 # (opsional) isi setelah kamu dapat dari Google Search Console:
 google_site_verification: "google-site-verification=eCluXlKjn1oSs8nMXgiCsuMAXsMcF_QR3xYFax_fdDY"
+
+# GA4: publication reader only; custom events per sheet and QR entry.
+ga_measurement_id: "G-D2BTS77FT8"
