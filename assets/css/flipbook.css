@@ -11,10 +11,10 @@
 body.flipbook-body { overflow: hidden; background: var(--paper, #F5D44D); }
 .flipbook-body::before, .flipbook-body::after { display: none; }
 .flipbook, .flipbook * { box-sizing: border-box; }
-.flipbook { --reader-paper: #f5d44d; --reader-ink: #151515; --reader-desk: #eee8d8; width: 100%; height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0,1fr) auto; background: var(--reader-paper); color: var(--reader-ink); position: relative; overflow: hidden; isolation: isolate; }
+.flipbook { --reader-paper: #f5d44d; --reader-ink: #151515; --reader-desk: #eee8d8; width: 100%; height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0,1fr) auto auto; background: var(--reader-paper); color: var(--reader-ink); position: relative; overflow: hidden; isolation: isolate; }
 .flipbook:fullscreen, .flipbook.is-overlay { width: 100vw; height: 100vh; height: 100dvh; }
 .flipbook.is-overlay { position: fixed; inset: 0; z-index: 10000; }
-.reader-header { display: grid; grid-template-columns: auto auto minmax(0,1fr) auto; align-items: center; gap: 24px; padding: 12px clamp(12px, 3vw, 40px); border-bottom: 1px solid rgba(21,21,21,.24); min-width: 0; }
+.reader-header { display: grid; grid-template-columns: auto auto minmax(0,1fr) auto auto; align-items: center; gap: 24px; padding: 12px clamp(12px, 3vw, 40px); border-bottom: 1px solid rgba(21,21,21,.24); min-width: 0; }
 .reader-brand, .reader-library { font-family: "Special Elite", "Courier Prime", monospace; font-size: 15px; font-weight: 400; text-decoration: none; }
 .reader-brand { text-transform: uppercase; letter-spacing: .08em; white-space: nowrap; }
 .reader-library { border-left: 1px solid rgba(21,21,21,.35); padding-left: 24px; }
@@ -22,6 +22,17 @@ body.flipbook-body { overflow: hidden; background: var(--paper, #F5D44D); }
 .reader-title { min-width: 0; text-align: center; }
 .reader-title h1 { font-family: "IM Fell English", Georgia, serif; font-weight: 400; font-size: clamp(16px, 2vw, 24px); line-height: 1.12; margin: 0; }
 .reader-title p { font: 11px/1.3 "Courier Prime", monospace; margin: 4px 0 0; color: rgba(21,21,21,.72); }
+.reader-privacy-link { font: 12px/1.2 "Courier Prime", monospace; text-decoration: underline; text-underline-offset: 3px; border: 0; background: none; color: var(--reader-ink); padding: 9px 2px; cursor: pointer; }
+.reader-privacy-link:focus-visible { outline: 2px solid var(--reader-ink); outline-offset: 2px; }
+.reader-consent { display: flex; gap: 12px 24px; align-items: center; justify-content: center; padding: 10px clamp(12px,3vw,40px); color: var(--reader-ink); background: #fffdf5; border-top: 1px solid rgba(21,21,21,.24); }
+.reader-consent p { font: 14px/1.35 Georgia, serif; margin: 0; max-width: 640px; }
+.reader-consent-actions { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+.reader-consent-actions .reader-control { background: transparent; min-height: 38px; }
+.reader-consent-actions .reader-control:hover { color: #fffdf5; background: var(--reader-ink); }
+.reader-consent[hidden], .reader-privacy-link[hidden] { display: none !important; }
+.reader-privacy-dialog p { font: 14px/1.55 Georgia, serif; margin: 11px 0; }
+.reader-privacy-dialog a { text-decoration: underline; }
+.reader-consent-status { font-weight: bold !important; }
 .reader-viewport { position: relative; overflow: auto; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; padding: 14px 16px; min-width: 0; min-height: 0; background: var(--reader-desk); overscroll-behavior: contain; }
 .reader-viewport:focus { outline: none; }
 .book-frame { position: relative; flex-shrink: 0; display: flex; align-items: stretch; justify-content: center; margin: auto; width: var(--book-width, auto); height: var(--page-height, auto); touch-action: pan-y; cursor: grab; box-shadow: 0 8px 28px rgba(27,22,12,.20); }
@@ -62,13 +73,14 @@ body.flipbook-body { overflow: hidden; background: var(--paper, #F5D44D); }
 .reader-text { font: 16px/1.5 Georgia, serif; white-space: pre-wrap; overflow-wrap: anywhere; }
 .flipbook .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 @media(max-width: 850px) {
-  .reader-header { grid-template-columns: 1fr auto auto; gap: 8px 14px; padding: 8px 13px; }
+  .reader-header { grid-template-columns: minmax(0,1fr) auto auto auto; gap: 8px 14px; padding: 8px 13px; }
   .reader-brand { font-size: 13px; }
   .reader-library { padding-left: 12px; font-size: 12px; }
   .reader-title { grid-column: 1/-1; grid-row: 2; padding-bottom: 2px; }
   .reader-title h1 { font-size: 18px; }
   .reader-title p { font-size: 10px; }
-  .reader-fullscreen { grid-column:3; grid-row:1; }
+  .reader-privacy-link { grid-column:3; grid-row:1; font-size:11px; }
+  .reader-fullscreen { grid-column:4; grid-row:1; }
   .desktop-label { display:none; }
   .reader-toolbar { grid-template-columns: 1fr 1fr; padding: 7px 10px max(7px,env(safe-area-inset-bottom)); gap: 7px 5px; }
   .reader-pagination { grid-column:1/-1; grid-row:1; justify-content:center; }
@@ -77,6 +89,10 @@ body.flipbook-body { overflow: hidden; background: var(--paper, #F5D44D); }
   .reader-control { min-height:35px; min-width:34px; padding:6px 7px; }
   .reader-zoom { min-width:46px; }
   .reader-viewport { padding: 8px; }
+  .reader-consent { padding: 8px 12px; gap: 8px; justify-content: space-between; }
+  .reader-consent p { font-size: 12px; line-height: 1.3; }
+  .reader-consent-actions { gap: 5px; }
+  .reader-consent-actions .reader-control { min-height: 35px; padding: 7px; }
 }
-@media(max-width: 350px) { .reader-control { font-size: 11px; min-width: 28px; padding: 5px; } .reader-toolbar-group { gap: 3px; } .reader-title h1 { font-size: 16px; } .reader-library { padding-left: 8px; } }
+@media(max-width: 350px) { .reader-header { gap: 6px 8px; padding-inline: 9px; } .reader-consent { flex-wrap: wrap; } .reader-control { font-size: 11px; min-width: 28px; padding: 5px; } .reader-toolbar-group { gap: 3px; } .reader-title h1 { font-size: 16px; } .reader-library { padding-left: 8px; } }
 
