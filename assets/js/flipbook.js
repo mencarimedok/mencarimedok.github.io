@@ -12,6 +12,9 @@
   const toast = find("[data-toast]");
   const contents = find("[data-contents-dialog]");
   const transcript = find("[data-transcript-dialog]");
+  const privacy = find("[data-privacy-dialog]");
+  const consentBanner = find("[data-consent-banner]");
+  const consentStatus = find("[data-consent-status]");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const desktop = matchMedia("(min-width: 851px)");
   const zoomSteps = [1, 1.25, 1.5, 2];
@@ -20,8 +23,14 @@
   let metrics = { spread: false, width: 0, height: 0 };
   let pointerStart = null, suppressClick = 0, resizeTimer, toastTimer;
   const cachedImages = new Map();
-  let gaEnabled = false;
-  let entryPage = 1, entrySectionId = "", entryType = "cover", entryLinkId = "";
+  let gaEnabled = false, gaInitialized = false, gaOpeningSent = false;
+  const measurementId = root.dataset.gaId || "";
+  const hasAnalytics = /^G-[A-Z0-9]+$/.test(measurementId);
+  const consentKey = "mencarimedok.analytics-consent.v1";
+  const consentDuration = 180 * 24 * 60 * 60 * 1000;
+  let consentChoice = null;
+  const deniedConsent = { analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied" };
+  let entryPage = 1, entrySectionId = "", entryType = "cover", entryLinkId = "", entryViewMode = "single";
   const initialParams = new URLSearchParams(location.search);
   // Tracking codes are short, non-personal slugs chosen by the publisher.
   const safeToken = (value) => /^[a-zA-Z0-9._~-]{1,80}$/.test(value || "") ? value : "";
@@ -60,38 +69,133 @@
     entry_source: channel
   });
   const sendGA = (name, detail) => {
-    if (gaEnabled && typeof window.gtag === "function") {
+    if (gaEnabled && consentChoice === "allowed" && typeof window.gtag === "function") {
       window.gtag("event", name, {
         ...detail,
-        send_to: root.dataset.gaId,
+        send_to: measurementId,
         ...(debugAnalytics ? { debug_mode: true } : {})
       });
     }
   };
   const analytics = (name, payload = {}) => {
-    // Supply site.ga_measurement_id in _config.yml to activate GA4.
-    // No analytics network request when an identifier is not configured.
+    // Local event bus remains available for QA; GA receives events only after consent.
     const detail = { ...entryDetail(), ...payload, page_location: analyticsURL(payload.page_number || focusPage) };
     root.dispatchEvent(new CustomEvent("zine:analytics", { detail: { event: name, ...detail }, bubbles: true }));
     sendGA(name, detail);
   };
-  const setUpAnalytics = () => {
-    const id = root.dataset.gaId;
-    if (!/^G-[A-Z0-9]+$/.test(id || "")) return;
-    window.dataLayer = window.dataLayer || [];
-    window.gtag = window.gtag || function () { window.dataLayer.push(arguments); };
-    window.gtag("js", new Date());
-    window.gtag("config", id, {
-      send_page_view: false,
-      page_location: analyticsURL(entryPage),
-      allow_google_signals: false,
-      allow_ad_personalization_signals: false
-    });
-    const script = document.createElement("script");
-    script.async = true;
-    script.src = "https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(id);
-    document.head.append(script);
+  const readConsent = () => {
+    try {
+      const record = JSON.parse(window.localStorage.getItem(consentKey) || "null");
+      if (record && ["allowed", "denied"].includes(record.choice) && Number.isFinite(record.timestamp) &&
+          record.timestamp <= Date.now() && Date.now() - record.timestamp < consentDuration) return record.choice;
+    } catch (_) {}
+    return null;
+  };
+  const writeConsent = (choice) => {
+    try { window.localStorage.setItem(consentKey, JSON.stringify({ choice, timestamp: Date.now() })); } catch (_) {}
+  };
+  const syncPrivacy = () => {
+    if (!hasAnalytics) return;
+    action("privacy").hidden = false;
+    consentBanner.hidden = consentChoice !== null;
+    consentStatus.textContent = consentChoice === "allowed" ? "Analitik diizinkan." :
+      consentChoice === "denied" ? "Analitik dinonaktifkan." : "Analitik belum diizinkan.";
+    action("privacy-allow").setAttribute("aria-pressed", String(consentChoice === "allowed"));
+    action("privacy-deny").setAttribute("aria-pressed", String(consentChoice === "denied"));
+  };
+  const deleteAnalyticsCookies = () => {
+    // This stream owns only the first-party GA client and stream cookies.
+    // Remove host-only and domain-scoped cookies on the root path.
+    try {
+      const names = ["_ga", "_ga_" + measurementId.slice(2)];
+      for (const name of names) {
+        const expiry = name + "=; Max-Age=0; path=/";
+        document.cookie = expiry;
+        document.cookie = expiry + "; domain=" + location.hostname;
+      }
+    } catch (_) {}
+  };
+  const sendCurrentAnalytics = (reason) => {
+    const pages = activePages(), mode = pages.length === 2 ? "spread" : "single";
+    if (!gaOpeningSent) {
+      // Record the exact entry, not pages browsed before consent.
+      sendGA("page_view", { ...entryDetail(), page_title: publication.title, page_location: analyticsURL(entryPage) });
+      sendGA("zine_open", { ...entryDetail(), page_number: entryPage, section_id: entrySectionId,
+        view_mode: entryViewMode, page_location: analyticsURL(entryPage) });
+      gaOpeningSent = true;
+    }
+    const seenSections = new Set();
+    for (const n of pages) {
+      const id = chapterAt(n)?.id || "";
+      const payload = { ...entryDetail(), page_number: n, section_id: id, view_mode: mode,
+        navigation: reason, page_location: analyticsURL(n) };
+      sendGA("zine_page_view", payload);
+      if (id && !seenSections.has(id)) {
+        seenSections.add(id);
+        sendGA("zine_section_view", payload);
+      }
+    }
+  };
+  const startAnalytics = (reason) => {
+    if (!hasAnalytics || consentChoice !== "allowed" || gaEnabled) return;
+    window["ga-disable-" + measurementId] = false;
+    if (!gaInitialized) {
+      window.dataLayer = window.dataLayer || [];
+      window.gtag = window.gtag || function () { window.dataLayer.push(arguments); };
+      // Basic consent mode: no Google tag is downloaded before opt-in.
+      window.gtag("consent", "default", deniedConsent);
+      window.gtag("consent", "update", { ...deniedConsent, analytics_storage: "granted" });
+      window.gtag("js", new Date());
+      window.gtag("config", measurementId, {
+        send_page_view: false,
+        page_location: analyticsURL(entryPage),
+        allow_google_signals: false,
+        allow_ad_personalization_signals: false,
+        cookie_expires: Math.floor(consentDuration / 1000),
+        cookie_update: false
+      });
+      const script = document.createElement("script");
+      script.async = true;
+      script.src = "https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(measurementId);
+      document.head.append(script);
+      gaInitialized = true;
+    } else {
+      window.gtag("consent", "update", { ...deniedConsent, analytics_storage: "granted" });
+    }
     gaEnabled = true;
+    sendCurrentAnalytics(reason);
+  };
+  const stopAnalytics = () => {
+    gaEnabled = false;
+    if (!hasAnalytics) return;
+    window["ga-disable-" + measurementId] = true;
+    if (gaInitialized && typeof window.gtag === "function") window.gtag("consent", "update", deniedConsent);
+    deleteAnalyticsCookies();
+  };
+  const setConsent = (choice, persist = true, reason = "consent") => {
+    if (!hasAnalytics || ![null, "allowed", "denied"].includes(choice)) return;
+    const previous = consentChoice;
+    consentChoice = choice;
+    if (persist && choice !== null) writeConsent(choice);
+    syncPrivacy();
+    if (choice === "allowed") startAnalytics(reason);
+    else stopAnalytics();
+    if (persist && previous !== choice) notify(choice === "allowed" ? "Analitik diizinkan." : "Analitik dinonaktifkan.");
+  };
+  const bindPrivacy = () => {
+    if (!hasAnalytics) return;
+    action("privacy").addEventListener("click", () => { syncPrivacy(); privacy.showModal(); });
+    privacy.querySelector("[data-close]").addEventListener("click", () => privacy.close());
+    privacy.addEventListener("click", (e) => { if (e.target === privacy) privacy.close(); });
+    for (const [name, choice] of [["consent-allow", "allowed"], ["consent-deny", "denied"],
+      ["privacy-allow", "allowed"], ["privacy-deny", "denied"]]) {
+      action(name).addEventListener("click", () => {
+        setConsent(choice);
+        if (privacy.open) privacy.close();
+      });
+    }
+    window.addEventListener("storage", (e) => { if (e.key === consentKey || e.key === null) setConsent(readConsent(), false); });
+    setConsent(readConsent(), false, "entry");
   };
   const visibleFor = (page, mode = desktop.matches) => {
     if (!mode || page === 1 || (publication.count % 2 === 0 && page === publication.count)) return [page];
@@ -700,7 +804,7 @@
       else if (position < .25) previous("page_edge");
     });
     document.addEventListener("keydown", (event) => {
-      if (contents.open || transcript.open || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if (contents.open || transcript.open || privacy.open || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
       if (event.key === "ArrowRight") { event.preventDefault(); next("keyboard"); }
       else if (event.key === "ArrowLeft") { event.preventDefault(); previous("keyboard"); }
       else if (event.key === "Home") { event.preventDefault(); turnTo(1, "keyboard"); }
@@ -735,22 +839,16 @@
     entryLinkId = attribution.utm_content || (entryType === "section" ? entrySectionId : "page-" + entryPage);
     pageInput.max = publication.count;
     const pages = activePages();
+    entryViewMode = pages.length === 2 ? "spread" : "single";
     buildContents();
-    setUpAnalytics();
     await Promise.all(pages.map((n) => loadImage(n, "high")));
     paint(pages);
     measure(pages);
     updateControls();
     updateLocation();
-    // Standard GA4 page_view once per reader opening, not per physical sheet.
-    // Disable history-change enhanced measurement in the web data stream.
-    sendGA("page_view", {
-      ...entryDetail(),
-      page_title: publication.title,
-      page_location: analyticsURL(entryPage)
-    });
-    analytics("zine_open", { page_number: focusPage, section_id: chapterAt(focusPage)?.id || "", view_mode: pages.length === 2 ? "spread" : "single" });
+    analytics("zine_open", { page_number: focusPage, section_id: chapterAt(focusPage)?.id || "", view_mode: entryViewMode });
     expose(pages, "entry");
+    bindPrivacy();
     bindEvents();
     preloadNeighbors();
   };
