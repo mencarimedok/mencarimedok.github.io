@@ -67,7 +67,11 @@
         const img = new Image();
         let timer;
         const done = () => { clearTimeout(timer); resolve(); };
-        img.onload = done;
+        img.onload = () => {
+          // Decode while the old page is still visible to prevent a flash of blank paper.
+          if (typeof img.decode === "function") img.decode().catch(() => {}).then(done);
+          else done();
+        };
         img.onerror = () => { cachedImages.delete(n); done(); };
         img.fetchPriority = priority;
         img.src = pageAsset(n);
@@ -88,7 +92,7 @@
     img.src = pageAsset(n);
     img.alt = pageName(n);
     img.draggable = false;
-    img.decoding = "async";
+    img.decoding = "sync";
     img.width = publication.width;
     img.height = publication.height;
     return img;
@@ -119,7 +123,7 @@
     book.style.setProperty("--book-width", w * pages.length + "px");
     book.classList.toggle("is-zoomed", zoomIndex > 0);
     if (recenter) {
-      viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
+      viewport.scrollLeft = pages.length === 1 && zoomIndex > 0 ? 0 : (viewport.scrollWidth - viewport.clientWidth) / 2;
       viewport.scrollTop = 0;
     }
   };
