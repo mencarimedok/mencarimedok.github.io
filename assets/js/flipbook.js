@@ -21,9 +21,17 @@
   let pointerStart = null, suppressClick = 0, resizeTimer, toastTimer;
   const cachedImages = new Map();
   let gaEnabled = false;
-  let entryPage = 1;
+  let entryPage = 1, entrySectionId = "", entryType = "cover", entryLinkId = "";
   const initialParams = new URLSearchParams(location.search);
-  const channel = String(initialParams.get("utm_source") || initialParams.get("source") || "").slice(0, 80);
+  // Tracking codes are short, non-personal slugs chosen by the publisher.
+  const safeToken = (value) => /^[a-zA-Z0-9._~-]{1,80}$/.test(value || "") ? value : "";
+  const attribution = {};
+  for (const key of ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_id"]) {
+    const value = safeToken(initialParams.get(key));
+    if (value) attribution[key] = value;
+  }
+  const channel = attribution.utm_source || safeToken(initialParams.get("source")) || "untagged";
+  const debugAnalytics = initialParams.get("ga_debug") === "1";
   const action = (name) => find('[data-action="' + name + '"]');
   const clamp = (page) => Math.min(publication.count, Math.max(1, Math.trunc(Number(page) || 1)));
   const chapterAt = (page) => publication.sections.reduce((current, s) => s.page <= page ? s : current, publication.sections[0]);
@@ -32,12 +40,40 @@
     const section = chapterAt(n);
     return "Halaman " + n + (section ? " — " + section.title : "");
   };
+  // Report the physical sheet number, even when two sheets share one spread.
+  // Keep the entry's campaign attribution but never send unrelated query values.
+  const analyticsURL = (page) => {
+    const url = new URL(location.href);
+    url.search = "";
+    url.hash = "";
+    url.searchParams.set("page", page);
+    for (const [key, value] of Object.entries(attribution)) url.searchParams.set(key, value);
+    if (!attribution.utm_source && channel !== "untagged") url.searchParams.set("source", channel);
+    return url.href;
+  };
+  const entryDetail = () => ({
+    publication_id: publication.id,
+    entry_page: entryPage,
+    entry_section_id: entrySectionId,
+    entry_type: entryType,
+    entry_link_id: entryLinkId,
+    entry_source: channel
+  });
+  const sendGA = (name, detail) => {
+    if (gaEnabled && typeof window.gtag === "function") {
+      window.gtag("event", name, {
+        ...detail,
+        send_to: root.dataset.gaId,
+        ...(debugAnalytics ? { debug_mode: true } : {})
+      });
+    }
+  };
   const analytics = (name, payload = {}) => {
     // Supply site.ga_measurement_id in _config.yml to activate GA4.
     // No analytics network request when an identifier is not configured.
-    const detail = { publication_id: publication.id, entry_page: entryPage, ...(channel ? { entry_source: channel } : {}), ...payload };
+    const detail = { ...entryDetail(), ...payload, page_location: analyticsURL(payload.page_number || focusPage) };
     root.dispatchEvent(new CustomEvent("zine:analytics", { detail: { event: name, ...detail }, bubbles: true }));
-    if (gaEnabled && typeof window.gtag === "function") window.gtag("event", name, detail);
+    sendGA(name, detail);
   };
   const setUpAnalytics = () => {
     const id = root.dataset.gaId;
@@ -45,7 +81,12 @@
     window.dataLayer = window.dataLayer || [];
     window.gtag = window.gtag || function () { window.dataLayer.push(arguments); };
     window.gtag("js", new Date());
-    window.gtag("config", id, { send_page_view: false });
+    window.gtag("config", id, {
+      send_page_view: false,
+      page_location: analyticsURL(entryPage),
+      allow_google_signals: false,
+      allow_ad_personalization_signals: false
+    });
     const script = document.createElement("script");
     script.async = true;
     script.src = "https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(id);
@@ -689,6 +730,9 @@
     const targetSection = publication.sections.find((s) => s.id === initialParams.get("section"));
     focusPage = clamp(initialParams.get("page") || targetSection?.page || 1);
     entryPage = focusPage;
+    entrySectionId = chapterAt(entryPage)?.id || "";
+    entryType = initialParams.has("page") ? "page" : targetSection ? "section" : "cover";
+    entryLinkId = attribution.utm_content || (entryType === "section" ? entrySectionId : "page-" + entryPage);
     pageInput.max = publication.count;
     const pages = activePages();
     buildContents();
@@ -698,6 +742,13 @@
     measure(pages);
     updateControls();
     updateLocation();
+    // Standard GA4 page_view once per reader opening, not per physical sheet.
+    // Disable history-change enhanced measurement in the web data stream.
+    sendGA("page_view", {
+      ...entryDetail(),
+      page_title: publication.title,
+      page_location: analyticsURL(entryPage)
+    });
     analytics("zine_open", { page_number: focusPage, section_id: chapterAt(focusPage)?.id || "", view_mode: pages.length === 2 ? "spread" : "single" });
     expose(pages, "entry");
     bindEvents();
