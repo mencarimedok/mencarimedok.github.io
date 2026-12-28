@@ -66,7 +66,7 @@
       const promise = new Promise((resolve) => {
         const img = new Image();
         let timer;
-        const done = () => { clearTimeout(timer); resolve(); };
+        const done = () => { clearTimeout(timer); resolve(img); };
         img.onload = () => {
           // Decode while the old page is still visible to prevent a flash of blank paper.
           if (typeof img.decode === "function") img.decode().catch(() => {}).then(done);
@@ -86,6 +86,12 @@
     const a = firstVisible(), b = lastPageVisible();
     const nearby = desktop.matches ? [a - 2, a - 1, b + 1, b + 2] : [a - 1, b + 1];
     nearby.forEach((n) => loadImage(n, "low"));
+    // Keep the decoded working set small on mobile instead of retaining every
+    // visited image as a full decoded bitmap.
+    if (cachedImages.size > 10) {
+      const keys = [...cachedImages.keys()].sort((x,y) => Math.abs(y-focusPage)-Math.abs(x-focusPage));
+      for (const n of keys.slice(0, cachedImages.size-10)) cachedImages.delete(n);
+    }
   };
   const image = (n) => {
     const img = document.createElement("img");
@@ -108,7 +114,7 @@
     book.classList.toggle("is-spread", pages.length === 2);
     book.replaceChildren(...pages.map((n, i) => sheet(n, pages.length === 2 ? i === 0 ? "left" : "right" : "")));
   };
-  const measure = (pages = activePages(), recenter = true) => {
+  const fitMetrics = (pages = activePages()) => {
     const padding = parseFloat(getComputedStyle(viewport).paddingLeft) * 2;
     const vertPadding = parseFloat(getComputedStyle(viewport).paddingTop) * 2;
     const aspect = publication.width / publication.height;
@@ -117,7 +123,11 @@
     const fitWidth = Math.min(availableWidth / pages.length, availableHeight * aspect, 720);
     const w = Math.floor(fitWidth * zoomSteps[zoomIndex]);
     const h = Math.round(w / aspect);
-    metrics = { spread: pages.length === 2, width: w, height: h };
+    return { spread: pages.length === 2, width: w, height: h };
+  };
+  const measure = (pages = activePages(), recenter = true) => {
+    metrics = fitMetrics(pages);
+    const w = metrics.width, h = metrics.height;
     book.style.setProperty("--page-width", w + "px");
     book.style.setProperty("--page-height", h + "px");
     book.style.setProperty("--book-width", w * pages.length + "px");
@@ -166,70 +176,332 @@
     }
     lastVisible = pages.slice();
   };
-  const leafFace = (n, isBack = false) => {
-    const face = document.createElement("div");
-    face.className = "turn-face" + (isBack ? " back" : "");
-    face.append(image(n));
-    return face;
-  };
-  const leafAnimation = async (before, after, forward) => {
-    const leaf = document.createElement("div");
-    leaf.className = "turn-leaf";
-    leaf.setAttribute("aria-hidden", "true");
-    if (before.length === 2 && after.length === 2) {
-      // The same sheet shows the departing page on its front and the incoming
-      // page on its reverse. Preserve the stationary pages beneath it.
-      const stationary = forward ? [before[0], after[1]] : [after[0], before[1]];
-      paint(stationary);
-      leaf.classList.add(forward ? "turn-forward" : "turn-backward");
-      leaf.append(leafFace(forward ? before[1] : before[0]), leafFace(forward ? after[0] : after[1], true));
-    } else if (before.length === 1 && after.length === 1) {
-      paint(after);
-      leaf.classList.add(forward ? "single-forward" : "single-backward");
-      leaf.append(leafFace(before[0]));
-    } else {
-      // Cover and back cover change the book width. Flip the departing
-      // single (or outer) page first, then recenter the new spread.
-      const old = before.length === 1 ? before[0] : forward ? before[1] : before[0];
-      leaf.classList.add(forward ? "single-forward" : "single-backward");
-      if (before.length === 2) {
-        leaf.style.width = "var(--page-width)";
-        leaf.style.left = forward ? "50%" : "0";
+  // A textured, flexible sheet. Each strip follows the bend of the adjacent
+  // strip, rather than rotating the whole image as a rigid rectangle.
+  const unit = (v) => Math.max(0, Math.min(1, v));
+  const smooth = (v) => v * v * (3 - 2 * v);
+  const mix = (a, b, t) => a + (b - a) * t;
+  const paperScene = async (before, after, forward) => {
+    const canvas = document.createElement("canvas");
+    if (!canvas.getContext) return null;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) return null;
+    const numbers = [...new Set([...before, ...after])];
+    const sources = new Map();
+    await Promise.all(numbers.map(async n => sources.set(n, await loadImage(n, "high"))));
+    if (numbers.some(n => !sources.get(n)?.naturalWidth)) return null;
+    const vw = viewport.clientWidth, vh = viewport.clientHeight;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    canvas.width = Math.round(vw * dpr);
+    canvas.height = Math.round(vh * dpr);
+    canvas.className = "paper-turn-canvas";
+    canvas.setAttribute("aria-hidden", "true");
+    const beforeSize = metrics, afterSize = fitMetrics(after);
+    const sign = forward ? 1 : -1;
+    const single = !desktop.matches;
+    const desk = getComputedStyle(root).getPropertyValue("--reader-desk").trim() || "#eee8d8";
+    const paper = "#fffdf5";
+    const frontNumber = forward ? before.at(-1) : before[0];
+    const backNumber = single ? null : forward ? after[0] : after.at(-1);
+    const front = sources.get(frontNumber), back = backNumber ? sources.get(backNumber) : null;
+    const leftNumber = single ? null : forward
+      ? (before.length === 2 ? before[0] : null)
+      : (after.length === 2 ? after[0] : null);
+    const rightNumber = single ? null : forward
+      ? (after.length === 2 ? after[1] : null)
+      : (before.length === 2 ? before[1] : null);
+    const strips = 28;
+    const fillPolygon = (points) => {
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+      ctx.closePath();
+    };
+    const flat = (n, x, y, w, h, shadow = true) => {
+      if (!n) return;
+      ctx.save();
+      if (shadow) {
+        ctx.shadowColor = "rgba(28,22,12,.17)";
+        ctx.shadowBlur = 23;
+        ctx.shadowOffsetY = 7;
       }
-      leaf.append(leafFace(old));
+      ctx.fillStyle = paper;
+      ctx.fillRect(x, y, w, h);
+      ctx.restore();
+      ctx.drawImage(sources.get(n), x, y, w, h);
+    };
+    const triangle = (img, s, p, expand = .95) => {
+      const [s0, s1, s2] = s, [p0, p1, p2] = p;
+      const ux = s1.x - s0.x, uy = s1.y - s0.y;
+      const vx = s2.x - s0.x, vy = s2.y - s0.y;
+      const det = ux * vy - uy * vx;
+      if (Math.abs(det) < .001) return;
+      const px = p1.x - p0.x, py = p1.y - p0.y;
+      const qx = p2.x - p0.x, qy = p2.y - p0.y;
+      const a = (px * vy - qx * uy) / det;
+      const b = (py * vy - qy * uy) / det;
+      const c = (qx * ux - px * vx) / det;
+      const d = (qy * ux - py * vx) / det;
+      if (Math.abs(a * d - b * c) < .000001) return;
+      const e = p0.x - a * s0.x - c * s0.y, f = p0.y - b * s0.x - d * s0.y;
+      // Offset both edges of every triangle by a screen pixel. Expanding
+      // radially from its centre barely widens a tall, narrow strip and
+      // leaves visible white seams; use outward edge normals instead.
+      const orientation = ((p1.x-p0.x)*(p2.y-p0.y)-(p1.y-p0.y)*(p2.x-p0.x)) >= 0 ? 1 : -1;
+      const clip = p.map((pt,i) => {
+        const prev = p[(i+2)%3], next = p[(i+1)%3];
+        const ax=pt.x-prev.x, ay=pt.y-prev.y, bx=next.x-pt.x, by=next.y-pt.y;
+        const al=Math.hypot(ax,ay)||1, bl=Math.hypot(bx,by)||1;
+        const n1={x:orientation*ay/al,y:-orientation*ax/al};
+        const n2={x:orientation*by/bl,y:-orientation*bx/bl};
+        const nx=n1.x+n2.x, ny=n1.y+n2.y;
+        const denom=Math.max(.16, nx*n1.x+ny*n1.y);
+        return {x:pt.x+expand*nx/denom,y:pt.y+expand*ny/denom};
+      });
+      ctx.save();
+      fillPolygon(clip);
+      ctx.clip();
+      ctx.transform(a, b, c, d, e, f);
+      // Do not crop to the narrow source strip: the neighbouring pixels
+      // are required for the overlap to cover antialiasing at the edge.
+      ctx.drawImage(img, 0, 0);
+      ctx.restore();
+    };
+    const texturedStrip = (strip) => {
+      const { a, b, c, d, theta, u0, u1 } = strip;
+      const polygon = [a, b, c, d];
+      const isFront = theta < Math.PI / 2;
+      const img = isFront ? front : back;
+      if (img) {
+        const uv = isFront ? sign === 1 : sign === -1;
+        const x0 = (uv ? u0 : 1 - u0) * img.naturalWidth;
+        const x1 = (uv ? u1 : 1 - u1) * img.naturalWidth;
+        const h = img.naturalHeight;
+        const s0 = {x:x0,y:0}, s1={x:x1,y:0}, s2={x:x1,y:h}, s3={x:x0,y:h};
+        triangle(img, [s0,s1,s2], [a,b,c]);
+        triangle(img, [s0,s2,s3], [a,c,d]);
+      } else {
+        ctx.fillStyle = paper;
+        ctx.strokeStyle = paper;
+        ctx.lineWidth = 1.1;
+        fillPolygon(polygon);
+        ctx.fill();
+        ctx.stroke();
+      }
+    };
+    const sheetMask = (mesh) => {
+      // Make one continuous, non-zero-winding silhouette for the full leaf.
+      // This also keeps the slightly overlapping textures inside its edges.
+      ctx.beginPath();
+      for (const strip of mesh) {
+        let pts = [strip.a,strip.b,strip.c,strip.d];
+        const area = pts.reduce((sum,p,i) => {
+          const q=pts[(i+1)%pts.length]; return sum+p.x*q.y-q.x*p.y;
+        },0);
+        if (area<0) pts=pts.slice().reverse();
+        ctx.moveTo(pts[0].x,pts[0].y);
+        for(let i=1;i<pts.length;i++) ctx.lineTo(pts[i].x,pts[i].y);
+        ctx.closePath();
+      }
+    };
+    const draw = (rawProgress) => {
+      const t = unit(rawProgress);
+      const travel = smooth(t);
+      const w = mix(beforeSize.width, afterSize.width, travel);
+      const h = mix(beforeSize.height, afterSize.height, travel);
+      const cx = vw / 2, cy = vh / 2, y = cy - h / 2;
+      const initialSpine = before.length === 2 ? cx : cx - sign * w / 2;
+      const finalSpine = after.length === 2 ? cx : cx + sign * w / 2;
+      const spine = single ? cx - sign * w / 2 : mix(initialSpine, finalSpine, travel);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = desk;
+      ctx.fillRect(0, 0, vw, vh);
+      if (single) {
+        flat(after[0], cx - w / 2, y, w, h);
+      } else {
+        flat(leftNumber, spine - w, y, w, h);
+        flat(rightNumber, spine, y, w, h);
+        if (leftNumber && rightNumber) {
+          const seam = ctx.createLinearGradient(spine - 7, 0, spine + 7, 0);
+          seam.addColorStop(0, "rgba(0,0,0,0)");
+          seam.addColorStop(.5, "rgba(0,0,0,.13)");
+          seam.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = seam;
+          ctx.fillRect(spine - 7, y, 14, h);
+        }
+      }
+      // At both ends use exact, flat artwork; no warped resting pages.
+      if (t <= .0001) {
+        if (single) flat(before[0], cx - w/2, y, w, h);
+        else flat(frontNumber, sign === 1 ? spine : spine - w, y, w, h);
+        return;
+      }
+      if (t >= .9999) {
+        if (!single) flat(backNumber, sign === 1 ? spine - w : spine, y, w, h);
+        return;
+      }
+      const swell = Math.sin(Math.PI * t);
+      // The outside of the leaf leads the fold. The top and bottom follow
+      // slightly different paths, as when turning a real lower corner.
+      const row = (v) => {
+        let x = 0, z = 0;
+        const points = [{ x: spine, y: y + v*h, z:0 }];
+        const angles = [];
+        for (let i = 1; i <= strips; i++) {
+          const u = (i - .5) / strips;
+          const flex = .68 * (u - .5) * swell;
+          const twist = .16 * (v - .5) * (.25 + .75 * u) * swell;
+          const angle = Math.PI * smooth(unit(t + flex + twist));
+          x += w / strips * Math.cos(angle);
+          z += w / strips * Math.sin(angle);
+          const perspective = 1 + .12 * z / w;
+          points.push({ x: spine + sign*x*perspective, y: cy + (v-.5)*h*perspective, z });
+          angles.push(angle);
+        }
+        return {points, angles};
+      };
+      const top = row(0), bottom = row(1), mesh = [];
+      for (let i = 0; i < strips; i++) {
+        const a = top.points[i], b = top.points[i+1], c = bottom.points[i+1], d = bottom.points[i];
+        mesh.push({a,b,c,d,u0:i/strips,u1:(i+1)/strips,theta:(top.angles[i]+bottom.angles[i])/2,z:(a.z+b.z+c.z+d.z)/4});
+      }
+      ctx.save();
+      if (single) {
+        ctx.beginPath();
+        ctx.rect(cx-w/2, y, w, h);
+        ctx.clip();
+      }
+      // Cast one soft shadow, not a separate shadow for every strip.
+      ctx.save();
+      ctx.shadowColor = "rgba(24,18,10," + (.23 * swell).toFixed(3) + ")";
+      ctx.shadowBlur = 14 + 12 * swell;
+      ctx.shadowOffsetX = sign * 8 * swell;
+      ctx.shadowOffsetY = 7 * swell;
+      ctx.fillStyle = "rgba(24,18,10," + (.065 * swell).toFixed(3) + ")";
+      fillPolygon([...top.points, ...bottom.points.slice().reverse()]);
+      ctx.fill();
+      ctx.restore();
+      // Clip the texture overlaps to a single leaf outline. Shade the
+      // entire curved surface once, eliminating banding between strips.
+      ctx.save();
+      sheetMask(mesh);
+      ctx.clip();
+      mesh.sort((a,b) => a.z-b.z);
+      mesh.forEach(texturedStrip);
+      const allX = [...top.points,...bottom.points].map(p=>p.x);
+      const minX=Math.min(...allX), maxX=Math.max(...allX);
+      if (maxX-minX>1) {
+        const shade = ctx.createLinearGradient(minX,0,maxX,0);
+        const strength = .19*swell;
+        shade.addColorStop(0,"rgba(40,30,20,"+(.10*strength).toFixed(3)+")");
+        shade.addColorStop(.35,"rgba(40,30,20,"+(.2*strength).toFixed(3)+")");
+        shade.addColorStop(.72,"rgba(40,30,20,"+strength.toFixed(3)+")");
+        shade.addColorStop(1,"rgba(40,30,20,"+(.4*strength).toFixed(3)+")");
+        ctx.fillStyle=shade;
+        ctx.fillRect(minX,y-h*.15,maxX-minX,h*1.3);
+      }
+      ctx.restore();
+      ctx.restore();
+    };
+    // Draw before mounting so an unavailable canvas cannot obscure the reader.
+    draw(0);
+    viewport.append(canvas);
+    return { draw, remove: () => canvas.remove() };
+  };
+  const animatePaper = (scene, start, end, duration) => new Promise(resolve => {
+    if (!scene || reducedMotion.matches) { resolve(); return; }
+    let began;
+    const frame = (now) => {
+      if (began === undefined) began = now;
+      const t = unit((now-began) / Math.max(1,duration));
+      // Ease out for the final little settling motion.
+      const easing = t < .4 ? .5 * Math.pow(t/.4, 1.6) : .5 + .5*(1-Math.pow(1-(t-.4)/.6, 2));
+      try { scene.draw(mix(start,end,easing)); }
+      catch (_) { scene.remove(); resolve(); return; }
+      if (t < 1) requestAnimationFrame(frame); else resolve();
+    };
+    requestAnimationFrame(frame);
+  });
+  const finishPage = (target, reason, changed = true) => {
+    focusPage = target;
+    if (changed) {
+      paint(activePages());
+      measure();
     }
-    book.append(leaf);
-    await new Promise((resolve) => {
-      let timer;
-      leaf.addEventListener("animationend", () => { clearTimeout(timer); resolve(); }, { once: true });
-      timer = setTimeout(resolve, 560);
-    });
-    leaf.remove();
+    updateLocation();
+    expose(activePages(), reason);
+    preloadNeighbors();
+  };
+  const setBusy = (value) => {
+    busy = value;
+    if (value) book.setAttribute("aria-busy", "true");
+    else book.removeAttribute("aria-busy");
+    updateControls();
   };
   const turnTo = async (requested, reason = "jump", animate = false) => {
     if (!publication || busy) return;
     const target = clamp(requested);
     if (target === focusPage) { updateControls(); return; }
     const before = activePages(), after = visibleFor(target);
-    busy = true;
-    book.setAttribute("aria-busy", "true");
-    updateControls();
+    const changed = before.join() !== after.join();
+    let scene;
+    setBusy(true);
     try {
       await Promise.all(after.map((n) => loadImage(n, "high")));
-      const changed = before.join() !== after.join();
-      if (changed && animate && zoomIndex === 0 && !reducedMotion.matches) await leafAnimation(before, after, target > focusPage);
-      focusPage = target;
-      if (changed) {
-        paint(activePages());
-        measure();
+      if (changed && animate && zoomIndex === 0 && !reducedMotion.matches) {
+        scene = await paperScene(before, after, target > focusPage).catch(() => null);
+        await animatePaper(scene, 0, 1, 650);
       }
-      updateLocation();
-      expose(activePages(), reason);
-      preloadNeighbors();
+      finishPage(target, reason, changed);
     } finally {
-      busy = false;
-      book.removeAttribute("aria-busy");
-      updateControls();
+      scene?.remove();
+      setBusy(false);
+    }
+  };
+  // Real-time drag: a half-turned leaf follows the finger (or mouse), then
+  // settles forward or folds back if the gesture is released too early.
+  const scheduleGestureDraw = (g) => {
+    if (!g.scene || g.ended || g.frame) return;
+    g.frame = requestAnimationFrame(() => {
+      g.frame = 0;
+      if (!g.ended && g.scene) {
+        try { g.scene.draw(g.progress); }
+        catch (_) { g.scene.remove(); g.scene = null; }
+      }
+    });
+  };
+  const beginGesture = (pointer, forward) => {
+    const target = clamp(forward ? lastPageVisible() + 1 : firstVisible() - 1);
+    if (target === focusPage || busy || reducedMotion.matches) return null;
+    const g = { target, forward, progress:0, scene:null, ended:false, frame:0 };
+    setBusy(true);
+    book.classList.add("is-turning");
+    try { book.setPointerCapture(pointer.id); } catch (_) {}
+    g.ready = paperScene(activePages(), visibleFor(target), forward).then(scene => {
+      g.scene = scene;
+      if (!g.ended) scheduleGestureDraw(g);
+      return scene;
+    }).catch(() => null);
+    return g;
+  };
+  const endGesture = async (g, commit, start) => {
+    g.ended = true;
+    if (g.frame) cancelAnimationFrame(g.frame);
+    suppressClick = Date.now() + 600;
+    try {
+      await g.ready;
+      const scene = g.scene;
+      if (scene) {
+        // If a quick swipe completed before drawing began, play the complete
+        // turn rather than jumping to a half-folded sheet.
+        const from = Math.max(0, Math.min(.94, start));
+        if (commit || from > 0) await animatePaper(scene, from, commit ? 1 : 0, Math.max(210, 550 * (commit ? 1-from : from)));
+      }
+      if (commit) finishPage(g.target, "swipe");
+    } finally {
+      g.scene?.remove();
+      book.classList.remove("is-turning");
+      setBusy(false);
     }
   };
   const next = (reason) => turnTo(lastPageVisible() + 1, reason, true);
@@ -289,11 +561,13 @@
     }
   };
   const setZoom = (index) => {
+    if (busy) return;
     zoomIndex = Math.max(0, Math.min(zoomSteps.length - 1, index));
     measure();
     updateControls();
   };
   const toggleFullscreen = async () => {
+    if (busy) return;
     if (document.fullscreenElement === root) { await document.exitFullscreen(); return; }
     if (root.classList.contains("is-overlay")) { root.classList.remove("is-overlay"); action("fullscreen").setAttribute("aria-label", "Layar penuh"); measure(); return; }
     if (root.requestFullscreen) {
@@ -341,17 +615,38 @@
     });
     pageInput.addEventListener("change", () => turnTo(pageInput.value, "page_input"));
     book.addEventListener("pointerdown", (e) => {
-      if (e.pointerType === "mouse" || zoomIndex > 0 || busy) return;
-      pointerStart = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      if (zoomIndex > 0 || busy || (e.pointerType === "mouse" && e.button !== 0)) return;
+      pointerStart = { x: e.clientX, y: e.clientY, id: e.pointerId, gesture:null };
     });
-    book.addEventListener("pointercancel", () => { pointerStart = null; });
-    book.addEventListener("pointerup", (e) => {
-      if (!pointerStart || pointerStart.id !== e.pointerId || zoomIndex > 0) return;
-      const dx = e.clientX - pointerStart.x;
-      const dy = e.clientY - pointerStart.y;
+    book.addEventListener("pointermove", (e) => {
+      const pointer = pointerStart;
+      if (!pointer || pointer.id !== e.pointerId || zoomIndex > 0) return;
+      const dx = e.clientX-pointer.x, dy = e.clientY-pointer.y;
+      if (!pointer.gesture && Math.abs(dx) > 13 && Math.abs(dx) > Math.abs(dy) * 1.45) {
+        pointer.gesture = beginGesture(pointer, dx < 0);
+      }
+      const g = pointer.gesture;
+      if (!g) return;
+      const distance = g.forward ? -dx : dx;
+      g.progress = Math.min(.94, Math.max(0, distance / Math.max(130, metrics.width*.95)));
+      scheduleGestureDraw(g);
+    });
+    book.addEventListener("pointercancel", () => {
+      const pointer = pointerStart;
       pointerStart = null;
-      if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.35) {
-        suppressClick = Date.now() + 400;
+      if (pointer?.gesture) endGesture(pointer.gesture, false, pointer.gesture.progress);
+    });
+    book.addEventListener("pointerup", (e) => {
+      const pointer = pointerStart;
+      if (!pointer || pointer.id !== e.pointerId || zoomIndex > 0) return;
+      const dx = e.clientX-pointer.x, dy = e.clientY-pointer.y;
+      pointerStart = null;
+      const g = pointer.gesture;
+      if (g) {
+        const commit = (g.forward ? -dx : dx) >= 45 && Math.abs(dx) > Math.abs(dy) * 1.15;
+        endGesture(g, commit, g.scene ? g.progress : 0);
+      } else if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+        suppressClick = Date.now() + 500;
         dx < 0 ? next("swipe") : previous("swipe");
       }
     });
