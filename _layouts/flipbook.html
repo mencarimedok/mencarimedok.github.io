@@ -18,6 +18,7 @@
         <h1>{{ page.title }}</h1>
         <p>{{ page.credits }}</p>
       </div>
+      <button class="reader-privacy-link" type="button" data-action="privacy" hidden>Privasi</button>
       <button class="reader-control reader-fullscreen" type="button" data-action="fullscreen" aria-label="Layar penuh" title="Layar penuh"><span aria-hidden="true">⛶</span><span class="desktop-label"> Layar penuh</span></button>
     </header>
     <section class="reader-viewport" aria-label="Halaman zine" tabindex="0">
@@ -26,6 +27,13 @@
         <noscript><p>Aktifkan JavaScript untuk membalik halaman. <a href="{{ page.first_page | relative_url }}">Buka sampul</a>.</p></noscript>
       </div>
     </section>
+    <aside class="reader-consent" data-consent-banner aria-label="Pilihan analitik" hidden>
+      <p>Dengan izinmu, Google Analytics membantu kami mengetahui halaman yang dibuka dan asal tautan. Kamu tetap dapat membaca tanpa analitik.</p>
+      <div class="reader-consent-actions">
+        <button class="reader-control" type="button" data-action="consent-deny">Tolak</button>
+        <button class="reader-control" type="button" data-action="consent-allow">Izinkan</button>
+      </div>
+    </aside>
     <footer class="reader-toolbar" aria-label="Navigasi publikasi">
       <div class="reader-toolbar-group reader-jump">
         <button class="reader-control" data-action="contents" type="button" title="Daftar isi">Daftar isi</button>
@@ -55,6 +63,20 @@
       <nav data-chapters aria-label="Bab publikasi"></nav>
       <h3>Semua halaman</h3>
       <div class="reader-page-grid" data-page-grid></div>
+    </dialog>
+    <dialog class="reader-dialog reader-privacy-dialog" data-privacy-dialog aria-labelledby="privacy-title">
+      <div class="reader-dialog-head"><h2 id="privacy-title">Privasi pembaca</h2><button type="button" class="reader-control" data-close aria-label="Tutup">×</button></div>
+      <p data-consent-status role="status" class="reader-consent-status"></p>
+      <div class="reader-consent-actions">
+        <button type="button" class="reader-control" data-action="privacy-deny">Tolak analitik</button>
+        <button type="button" class="reader-control" data-action="privacy-allow">Izinkan analitik</button>
+      </div>
+      <p>Mencari Medok menggunakan Google Analytics hanya dengan izinmu untuk mengetahui cara publikasi digital ditemukan dan dibuka, serta membantu mengevaluasi penerbitannya.</p>
+      <p>Jika diizinkan, Google dapat mengolah informasi perangkat dan peramban, perkiraan lokasi, cookie analitik, asal tautan atau QR, serta halaman dan bab yang tampil. Kami tidak menggunakan fitur personalisasi iklan atau sengaja mengirim nama, email, maupun nomor telepon pembaca ke Analytics.</p>
+      <p>Website dihosting melalui GitHub Pages dan memuat jenis huruf dari Google Fonts; penyedia tersebut dapat memproses informasi teknis saat halaman dibuka, terpisah dari pilihan analitik.</p>
+      <p>Data dapat diproses Google di luar Indonesia. Baca <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Kebijakan Privasi Google</a> dan <a href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer">cara Google memproses data dari situs mitra</a>.</p>
+      <p>Pilihanmu disimpan di peramban selama maksimal enam bulan. Kamu bisa mengubahnya kapan saja melalui tombol Privasi. Menolak atau menarik izin tidak membatasi pembacaan zine dan tidak menghapus data yang sudah dikumpulkan sebelumnya.</p>
+      <p>Untuk pertanyaan, hubungi <a href="https://www.instagram.com/mencarimedok/" target="_blank" rel="noopener noreferrer">Mencari Medok</a>.</p>
     </dialog>
     <dialog class="reader-dialog" data-transcript-dialog aria-labelledby="transcript-title">
       <div class="reader-dialog-head"><h2 id="transcript-title">Teks halaman</h2><button type="button" class="reader-control" data-close aria-label="Tutup">×</button></div>
